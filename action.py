@@ -10,6 +10,7 @@ from pathlib import Path
 # The adapter runs with python -I, outside the caller's import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capture import sources
+from comment.report import summary
 
 
 def flag(name, label):
@@ -54,34 +55,6 @@ def compare(paths):
     return run.returncode, json.loads(run.stdout)
 
 
-def summary(report):
-    a, b = report["baseline"], report["candidate"]
-    x, y = report["units"]
-    rows = [
-        ("Workload units", x, y),
-        ("Lines", a["lines"], b["lines"]),
-        ("Bytes", a["bytes"], b["bytes"]),
-        ("Largest line (bytes)", a["peak"], b["peak"]),
-        ("Lines / unit", a["lines"] / x, b["lines"] / y),
-        ("Bytes / unit", a["bytes"] / x, b["bytes"] / y),
-    ]
-    lines = [
-        "## LogBudget · " + report["status"].upper(),
-        "",
-        "| Metric | Baseline | Candidate |",
-        "|---|---:|---:|",
-    ]
-    for name, left, right in rows:
-        fmt = ",.3f" if isinstance(left, float) else ","
-        lines.append(f"| {name} | {left:{fmt}} | {right:{fmt}} |")
-    details = list(report["issues"])
-    for key, delta in report["added_value_bytes_per_unit"].items():
-        details.append(f"{key!r} +{delta:g} value bytes/unit")
-    if details:
-        lines.extend(["", "<pre>" + html.escape("\n".join(details)) + "</pre>"])
-    return "\n".join(lines)
-
-
 def main():
     outputs = {}
     try:
@@ -90,11 +63,17 @@ def main():
             code, report = compare(paths)
         if commits:
             report["commits"] = dict(zip(("baseline", "candidate"), commits))
+        report["budget"] = {
+            "growth": float(os.environ["LB_GROWTH"]),
+            "tolerance": int(os.environ["LB_TOLERANCE"]),
+            "limit": int(os.environ["LB_LIMIT"])
+            if os.environ.get("LB_LIMIT")
+            else None,
+            "blocking": block,
+        }
         outputs["report"] = json.dumps(report, separators=(",", ":"))
         status = report["status"]
         body = summary(report)
-        if commits:
-            body += f"\n\nCaptured `{commits[0][:12]}` → `{commits[1][:12]}`"
         message = f"LogBudget {status} ({len(report['issues'])} budget violations)"
     except (ValueError, OSError) as exc:
         code, status, block = 2, "error", True
