@@ -1,0 +1,21 @@
+name: LogBudget PR report
+description: Update one pull request comment from a LogBudget comparison.
+inputs:
+  report:
+    description: JSON from the LogBudget report output
+    required: true
+  key:
+    description: Stable identifier for this workload on the PR
+    default: default
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      env:
+        LB_REPORT: ${{ inputs.report }}
+        LB_KEY: ${{ inputs.key }}
+        LB_TOKEN: ${{ github.token }}
+        LB_PR: ${{ github.event.pull_request.number }}
+        LB_SHA: ${{ github.event.pull_request.head.sha }}
+      run: python3 -I "$GITHUB_ACTION_PATH/publish.py"
