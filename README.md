@@ -60,3 +60,7 @@ uv run validation/verify.py
 ```
 
 The suite compares functions before and after logging changes in [Longhorn](https://github.com/longhorn/longhorn-tests/pull/3864), [openSUSE](https://github.com/openSUSE/qem-bot/pull/658) and [edX](https://github.com/edx/frontend-logging/pull/50). It also replays [Unsloth Studio](https://github.com/unslothai/unsloth/pull/9665) middleware with injected faults. These are controlled workloads with simulated inputs. Individual checks print `fail` for expected regressions. The runner exits successfully when all expected outcomes match.
+
+## License
+
+LogBudget is available under the [MIT License](LICENSE). Third-party code downloaded by the optional validation suite remains subject to its respective licenses.
