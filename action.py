@@ -7,6 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The adapter runs with python -I, outside the caller's import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from capture import sources
+
 
 def flag(name, label):
     value = os.environ[name].lower()
@@ -15,9 +19,8 @@ def flag(name, label):
     return value == "true"
 
 
-def compare():
+def compare(paths):
     env = os.environ
-    paths = [env["LB_BASELINE"], env["LB_CANDIDATE"]]
     for label, path in zip(("baseline", "candidate"), paths):
         if not path or not Path(path).is_file():
             raise ValueError(f"{label} must point to an existing file")
@@ -83,10 +86,15 @@ def main():
     outputs = {}
     try:
         block = flag("LB_FAIL", "fail-on-regression")
-        code, report = compare()
+        with sources() as (paths, commits):
+            code, report = compare(paths)
+        if commits:
+            report["commits"] = dict(zip(("baseline", "candidate"), commits))
         outputs["report"] = json.dumps(report, separators=(",", ":"))
         status = report["status"]
         body = summary(report)
+        if commits:
+            body += f"\n\nCaptured `{commits[0][:12]}` → `{commits[1][:12]}`"
         message = f"LogBudget {status} ({len(report['issues'])} budget violations)"
     except (ValueError, OSError) as exc:
         code, status, block = 2, "error", True

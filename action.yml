@@ -6,10 +6,19 @@ branding:
 inputs:
   baseline:
     description: Path to the baseline log
-    required: true
   candidate:
     description: Path to the candidate log
-    required: true
+  command:
+    description: Bash workload to run on each commit instead of reading log files
+  setup:
+    description: Optional Bash preparation before each workload, excluded from measurement
+  baseline-ref:
+    description: Override baseline Git revision
+  candidate-ref:
+    description: Override candidate Git revision
+  timeout-seconds:
+    description: Time limit for each setup and workload command
+    default: '300'
   baseline-units:
     description: Workload count in the baseline
     default: '1'
@@ -53,6 +62,14 @@ runs:
       env:
         LB_BASELINE: ${{ inputs.baseline }}
         LB_CANDIDATE: ${{ inputs.candidate }}
+        LB_COMMAND: ${{ inputs.command }}
+        LB_SETUP: ${{ inputs.setup }}
+        LB_TIMEOUT: ${{ inputs.timeout-seconds }}
+        LB_BASE: ${{ inputs.baseline-ref }}
+        LB_HEAD: ${{ inputs.candidate-ref }}
+        LB_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        LB_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        LB_PREVIOUS: ${{ github.event.before }}
         LB_BEFORE: ${{ inputs.baseline-units }}
         LB_AFTER: ${{ inputs.candidate-units }}
         LB_GROWTH: ${{ inputs.growth }}

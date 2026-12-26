@@ -16,8 +16,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Test adapter and CLI
         run: python3 -m unittest discover -s tests -v
+      - name: Capture both revisions automatically
+        id: capture
+        uses: ./
+        with:
+          setup: echo 'setup output excluded' && echo 'test' > sample.log
+          command: python3 logbudget.py sample.log sample.log --json
+          jsonl: 'true'
+          require: pass
+      - name: Check captured commits and event counts
+        env:
+          REPORT: ${{ steps.capture.outputs.report }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          report = json.loads(os.environ["REPORT"])
+          assert report["candidate"]["lines"] == report["baseline"]["lines"] == 1
+          assert report["commits"]["candidate"] == os.environ["HEAD_SHA"]
+          if os.environ["BASE"]:
+              assert report["commits"]["baseline"] == os.environ["BASE"]
+          PYTHON
       - name: Prepare example runs
         run: |
           echo '{"event":"checkout"}' > baseline.jsonl
