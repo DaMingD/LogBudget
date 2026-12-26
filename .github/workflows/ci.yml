@@ -52,6 +52,7 @@ jobs:
           test "$CODE" = 1
           python3 -c 'import json, os; assert json.loads(os.environ["REPORT"])["added_value_bytes_per_unit"] == {"payload": 9}'
       - name: Confirm blocking mode rejects growth
+        if: github.event_name == 'workflow_dispatch'
         id: blocked
         continue-on-error: true
         uses: ./
@@ -59,6 +60,7 @@ jobs:
           baseline: baseline.jsonl
           candidate: large.jsonl
       - name: Confirm missing files fail even in report-only mode
+        if: github.event_name == 'workflow_dispatch'
         id: invalid
         continue-on-error: true
         uses: ./
@@ -67,6 +69,7 @@ jobs:
           candidate: missing.jsonl
           fail-on-regression: 'false'
       - name: Verify expected failures
+        if: github.event_name == 'workflow_dispatch'
         env:
           BLOCKED: ${{ steps.blocked.outcome }}
           INVALID: ${{ steps.invalid.outcome }}

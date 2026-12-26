@@ -1,5 +1,7 @@
 # LogBudget
 
+[![CI](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml/badge.svg)](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml)
+
 Catch logging regressions in CI. Compare two runs of the same workload to see whether logs grew, which JSON fields contributed, and whether important events disappeared.
 
 **Prototype · Python 3.9+ · Standard library only.** The CLI reads local files offline. Each physical line counts as one event.
@@ -27,7 +29,40 @@ Bytes/unit: 21.00 -> 41.00
 
 The file grew by 20 bytes. The value alone accounts for 9 bytes, including quotes. Field estimates use compact JSON and exclude keys and separators.
 
-## Use in CI
+## GitHub Actions
+
+Add this step after your tests produce two log files on the same runner. The action compares those files locally and writes a job summary. It needs Bash and Python 3.9+ (tested on `ubuntu-latest`). No write permissions or API token are required.
+
+```yaml
+- name: Check log budget
+  id: logbudget
+  uses: DaMingD/LogBudget@a6566a06fef6b35d6f7a7878cd18538fa4580d7c
+  with:
+    baseline: logs/baseline.log
+    candidate: logs/candidate.log
+    growth: '20'
+    fail-on-regression: 'false'
+```
+
+This example starts in report-only mode. Remove `fail-on-regression: 'false'` to block regressions. Missing files, malformed input and invalid options always fail the step. Generate both files with comparable workloads or download them from your own artifacts before this step.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `baseline`, `candidate` | Required | Log paths relative to the workspace or absolute paths |
+| `baseline-units`, `candidate-units` | `1` each | Number of requests or other workload units in each run |
+| `growth` | `20` | Allowed percentage increase in lines and bytes per unit |
+| `byte-tolerance` | `0` | Absolute allowance in bytes per unit |
+| `max-line-bytes` | Unset | Maximum candidate line size |
+| `require` | Unset | One literal signal per line, each checked independently |
+| `jsonl` | `false` | Validate JSON objects and report growing fields |
+| `allow-empty` | `false` | Allow an empty candidate, subject to signal checks |
+| `fail-on-regression` | `true` | Fail the step on budget violations |
+
+Use `${{ steps.logbudget.outputs.status }}` to branch on `pass`, `fail` or `error`. The `exit-code` output keeps the original comparison code even in report-only mode. The `report` output contains compact JSON for completed comparisons. Field names and required signal text can appear in the summary, so keep secrets out of both.
+
+See the [CI workflow](.github/workflows/ci.yml) for runnable examples. Manual runs also check the two expected failure paths.
+
+## CLI options
 
 Capture logs from a baseline and a candidate using comparable inputs and the same logging settings. Supply workload counts separately if the runs differ in size.
 
