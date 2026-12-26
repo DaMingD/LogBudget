@@ -1,0 +1,75 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test adapter and CLI
+        run: python3 -m unittest discover -s tests -v
+      - name: Prepare example runs
+        run: |
+          echo '{"event":"checkout"}' > baseline.jsonl
+          cat baseline.jsonl baseline.jsonl > double.jsonl
+          echo '{"event":"checkout","payload":"example"}' > large.jsonl
+      - name: Accept twice the traffic
+        id: normal
+        uses: ./
+        with:
+          baseline: baseline.jsonl
+          candidate: double.jsonl
+          candidate-units: '2'
+          require: checkout
+          jsonl: 'true'
+      - name: Detect growth in report-only mode
+        id: growth
+        uses: ./
+        with:
+          baseline: baseline.jsonl
+          candidate: large.jsonl
+          jsonl: 'true'
+          fail-on-regression: 'false'
+      - name: Verify action outputs
+        env:
+          NORMAL: ${{ steps.normal.outputs.status }}
+          GROWTH: ${{ steps.growth.outputs.status }}
+          CODE: ${{ steps.growth.outputs.exit-code }}
+          REPORT: ${{ steps.growth.outputs.report }}
+        run: |
+          test "$NORMAL" = pass
+          test "$GROWTH" = fail
+          test "$CODE" = 1
+          python3 -c 'import json, os; assert json.loads(os.environ["REPORT"])["added_value_bytes_per_unit"] == {"payload": 9}'
+      - name: Confirm blocking mode rejects growth
+        id: blocked
+        continue-on-error: true
+        uses: ./
+        with:
+          baseline: baseline.jsonl
+          candidate: large.jsonl
+      - name: Confirm missing files fail even in report-only mode
+        id: invalid
+        continue-on-error: true
+        uses: ./
+        with:
+          baseline: baseline.jsonl
+          candidate: missing.jsonl
+          fail-on-regression: 'false'
+      - name: Verify expected failures
+        env:
+          BLOCKED: ${{ steps.blocked.outcome }}
+          INVALID: ${{ steps.invalid.outcome }}
+        run: |
+          test "$BLOCKED" = failure
+          test "$INVALID" = failure

@@ -1,0 +1,65 @@
+name: LogBudget
+description: Compare log volume per workload unit and check for missing signals.
+branding:
+  icon: bar-chart-2
+  color: blue
+inputs:
+  baseline:
+    description: Path to the baseline log
+    required: true
+  candidate:
+    description: Path to the candidate log
+    required: true
+  baseline-units:
+    description: Workload count in the baseline
+    default: '1'
+  candidate-units:
+    description: Workload count in the candidate
+    default: '1'
+  growth:
+    description: Allowed percentage growth in bytes and lines per unit
+    default: '20'
+  byte-tolerance:
+    description: Ignore byte increases up to this many bytes per unit
+    default: '0'
+  max-line-bytes:
+    description: Optional maximum candidate line length in bytes
+  require:
+    description: Literal signals, one per line, whose rates must not drop
+  jsonl:
+    description: Validate JSON objects and identify growing top-level fields
+    default: 'false'
+  allow-empty:
+    description: Allow intentional silence in the candidate
+    default: 'false'
+  fail-on-regression:
+    description: Fail the step when a budget is exceeded
+    default: 'true'
+outputs:
+  status:
+    description: pass, fail or error
+    value: ${{ steps.compare.outputs.status }}
+  exit-code:
+    description: Comparison result (0 pass, 1 regression, 2 invalid input)
+    value: ${{ steps.compare.outputs.exit-code }}
+  report:
+    description: Single-line JSON comparison on pass or fail
+    value: ${{ steps.compare.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - id: compare
+      shell: bash
+      env:
+        LB_BASELINE: ${{ inputs.baseline }}
+        LB_CANDIDATE: ${{ inputs.candidate }}
+        LB_BEFORE: ${{ inputs.baseline-units }}
+        LB_AFTER: ${{ inputs.candidate-units }}
+        LB_GROWTH: ${{ inputs.growth }}
+        LB_TOLERANCE: ${{ inputs.byte-tolerance }}
+        LB_LIMIT: ${{ inputs.max-line-bytes }}
+        LB_REQUIRE: ${{ inputs.require }}
+        LB_JSONL: ${{ inputs.jsonl }}
+        LB_EMPTY: ${{ inputs.allow-empty }}
+        LB_FAIL: ${{ inputs.fail-on-regression }}
+      run: python3 -I "$GITHUB_ACTION_PATH/action.py"
