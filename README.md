@@ -31,12 +31,52 @@ The file grew by 20 bytes. The value alone accounts for 9 bytes, including quote
 
 ## GitHub Actions
 
+### Capture a workload on both sides of a pull request
+
+Save this as `.github/workflows/logbudget.yml`. Replace `python3 tests/workload.py` with a deterministic command that works on **both** commits. The action captures combined stdout and stderr, compares the runs and publishes a job summary. No log files or artifact storage are required.
+
+```yaml
+name: Log budget
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DaMingD/LogBudget@5dd71b5cf622f917060774bb83729554193fdfc3
+        with:
+          command: python3 tests/workload.py
+          growth: '20'
+```
+
+The action runs the baseline first and the candidate second. Each starts in a fresh detached Git worktree at the repository root. The summary and `report.commits` identify both revisions.
+
+| Event | Baseline | Candidate |
+| --- | --- | --- |
+| `pull_request` | PR base SHA | PR head SHA, excluding the temporary merge commit |
+| `push` | Previous tip (`before`) | Pushed SHA |
+| Other, including manual runs | Candidate's first parent | Checked-out HEAD |
+
+- Set `baseline-ref` or `candidate-ref` to override a revision. Both must be distinct and available locally. On a new branch or after a force push, the previous tip may be unavailable. Supply a known baseline in that case.
+- Use `setup` for preparation such as `npm ci`. Setup runs in each worktree in a separate Bash process. Its output is discarded. Installed files persist within that worktree, shell exports do not.
+- Each setup and workload has a `timeout-seconds` limit (default 300). Nonzero exits, timeouts and unavailable commits fail the step even in report-only mode. Raw logs are temporary. Reproduce failures locally to see command output.
+- Use `jsonl: 'true'` only when every captured line is a JSON object. For applications that write to a file, use a command that prints only that file after the test succeeds.
+- Use an ephemeral Linux runner with Git, Bash and Python 3.9+. Worktrees share the runner, caches and network. Treat PR code as untrusted. Avoid secrets and privileged tokens, keep the command fixed, and never interpolate PR titles or branch names into shell code. Capture rejects `pull_request_target`.
+
+### Compare existing files
+
 Add this step after your tests produce two log files on the same runner. The action compares those files locally and writes a job summary. It needs Bash and Python 3.9+ (tested on `ubuntu-latest`). No write permissions or API token are required.
 
 ```yaml
 - name: Check log budget
   id: logbudget
-  uses: DaMingD/LogBudget@a6566a06fef6b35d6f7a7878cd18538fa4580d7c
+  uses: DaMingD/LogBudget@5dd71b5cf622f917060774bb83729554193fdfc3
   with:
     baseline: logs/baseline.log
     candidate: logs/candidate.log
@@ -48,7 +88,7 @@ This example starts in report-only mode. Remove `fail-on-regression: 'false'` to
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `baseline`, `candidate` | Required | Log paths relative to the workspace or absolute paths |
+| `baseline`, `candidate` | Required without `command` | Log paths relative to the workspace or absolute paths |
 | `baseline-units`, `candidate-units` | `1` each | Number of requests or other workload units in each run |
 | `growth` | `20` | Allowed percentage increase in lines and bytes per unit |
 | `byte-tolerance` | `0` | Absolute allowance in bytes per unit |
