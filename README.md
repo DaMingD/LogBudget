@@ -42,6 +42,8 @@ permissions:
   contents: read
 jobs:
   compare:
+    outputs:
+      report: ${{ steps.budget.outputs.report }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -49,7 +51,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: DaMingD/LogBudget@5dd71b5cf622f917060774bb83729554193fdfc3
+      - id: budget
+        uses: DaMingD/LogBudget@73286127769f58586d47fe85cdcc28b81bb981ed
         with:
           command: python3 tests/workload.py
           growth: '20'
@@ -69,6 +72,33 @@ The action runs the baseline first and the candidate second. Each starts in a fr
 - Use `jsonl: 'true'` only when every captured line is a JSON object. For applications that write to a file, use a command that prints only that file after the test succeeds.
 - Use an ephemeral Linux runner with Git, Bash and Python 3.9+. Worktrees share the runner, caches and network. Treat PR code as untrusted. Avoid secrets and privileged tokens, keep the command fixed, and never interpolate PR titles or branch names into shell code. Capture rejects `pull_request_target`.
 
+### Post an updatable PR report
+
+[See a live report](https://github.com/DaMingD/LogBudget/pull/2#issuecomment-8096982483). The comparison always writes an Actions summary. To also show it in the PR conversation, append this second job under `jobs`, alongside `compare` above.
+
+```yaml
+  report:
+    needs: compare
+    if: >-
+      always() && !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: logbudget-report-${{ github.event.pull_request.number }}
+    steps:
+      - uses: DaMingD/LogBudget/comment@73286127769f58586d47fe85cdcc28b81bb981ed
+        with:
+          report: ${{ needs.compare.outputs.report }}
+```
+
+Only the publishing job gets write access. It runs without checkout and updates one GitHub Actions bot comment per PR. For multiple workloads, give each publisher a distinct `key` such as `api` or `worker` and include it in the concurrency group. Fork PRs keep the read-only summary. If posting is denied, the publisher warns and the comparison keeps its original outcome.
+
+The table compares raw totals, per-unit rates, peak line length and average line size. A zero baseline followed by a positive value appears as **New**. When a budget fails, the report suggests checks based on the failing metrics. With `jsonl`, up to five growing fields are shown. With `require`, up to 20 signal counts are shown, drops first. Field names and signal literals are visible to repository readers. Keep them free of sensitive data.
+
 ### Compare existing files
 
 Add this step after your tests produce two log files on the same runner. The action compares those files locally and writes a job summary. It needs Bash and Python 3.9+ (tested on `ubuntu-latest`). No write permissions or API token are required.
@@ -76,7 +106,7 @@ Add this step after your tests produce two log files on the same runner. The act
 ```yaml
 - name: Check log budget
   id: logbudget
-  uses: DaMingD/LogBudget@5dd71b5cf622f917060774bb83729554193fdfc3
+  uses: DaMingD/LogBudget@73286127769f58586d47fe85cdcc28b81bb981ed
   with:
     baseline: logs/baseline.log
     candidate: logs/candidate.log
