@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="397" viewBox="0 0 960 397" font-family="Arial, sans-serif" role="img" aria-label="LogBudget PR 2 report. Both revisions logged 213 bytes and passed.">
+<rect x="0" y="0" width="960" height="397" rx="18" fill="#0b192c"/>
+<g transform="translate(32 23) scale(.54)">  <rect width="96" height="96" rx="23" fill="#102640"/>
+  <path d="M22 26h30M22 48h52M22 70h19" stroke="#81ccff" stroke-width="10" stroke-linecap="round"/>
+  <path d="M62 15v66" stroke="#5ff0c5" stroke-width="4" stroke-linecap="round"/>
+  <path d="M68 48h6" stroke="#ffb86b" stroke-width="10" stroke-linecap="round"/>
+</g>
+<text x="98" y="58" text-anchor="start" font-size="29" font-weight="700" fill="white">LogBudget</text>
+<text x="273" y="56" text-anchor="start" font-size="18" font-weight="400" fill="#c3d6e8">/   Pull request #2</text>
+<rect x="818" y="30" width="108" height="36" rx="18" fill="#143d39"/>
+<text x="872" y="54" text-anchor="middle" font-size="17" font-weight="700" fill="#66f5c9">PASS</text>
+<rect x="34" y="94" width="892" height="1" rx="0" fill="#2b4055"/>
+<text x="46" y="130" text-anchor="start" font-size="18" font-weight="700" fill="#83ceff">Metric</text>
+<text x="481" y="130" text-anchor="end" font-size="18" font-weight="700" fill="#83ceff">Baseline</text>
+<text x="705" y="130" text-anchor="end" font-size="18" font-weight="700" fill="#83ceff">Candidate</text>
+<text x="909" y="130" text-anchor="end" font-size="18" font-weight="700" fill="#83ceff">Change</text>
+<rect x="31" y="144" width="898" height="40" rx="6" fill="#14273e"/>
+<text x="46" y="172" text-anchor="start" font-size="18" font-weight="400" fill="#e0ecfa">Workload units</text>
+<text x="481" y="172" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">1</text>
+<text x="705" y="172" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">1</text>
+<text x="909" y="172" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">0%</text>
+<text x="46" y="214" text-anchor="start" font-size="18" font-weight="400" fill="#e0ecfa">Bytes</text>
+<text x="481" y="214" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">213</text>
+<text x="705" y="214" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">213</text>
+<text x="909" y="214" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">0%</text>
+<rect x="31" y="228" width="898" height="40" rx="6" fill="#14273e"/>
+<text x="46" y="256" text-anchor="start" font-size="18" font-weight="400" fill="#e0ecfa">Lines</text>
+<text x="481" y="256" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">1</text>
+<text x="705" y="256" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">1</text>
+<text x="909" y="256" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">0%</text>
+<text x="46" y="298" text-anchor="start" font-size="18" font-weight="400" fill="#e0ecfa">Bytes / unit</text>
+<text x="481" y="298" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">213</text>
+<text x="705" y="298" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">213</text>
+<text x="909" y="298" text-anchor="end" font-size="18" font-weight="400" fill="#e0ecfa">0%</text>
+<text x="46" y="342" text-anchor="start" font-size="18" font-weight="400" fill="#66f5c9">Required signal    pass    ·    1 hit in each run</text>
+<text x="46" y="375" text-anchor="start" font-size="16" font-weight="400" fill="#c3d6e8">Captured 0f7a7ef9e10a → b644a2fa637f</text>
+</svg>

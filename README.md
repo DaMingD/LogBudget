@@ -1,12 +1,20 @@
 # LogBudget
 
+**Catch logging regressions before you merge.** Run the same workload on both sides of a pull request. See which JSON fields grew, flag oversized lines, and check that critical events still appear.
+
 [![CI](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml/badge.svg)](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/DaMingD/LogBudget?color=2563eb)](https://github.com/DaMingD/LogBudget/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-16806a)](https://github.com/DaMingD/LogBudget/blob/main/LICENSE)
 
-Catch logging regressions in CI. Compare two runs of the same workload to see whether logs grew, which JSON fields contributed, and whether important events disappeared.
+[Set up GitHub Actions](#github-actions) · [Try the CLI](#try-it) · [View a real PR report](https://github.com/DaMingD/LogBudget/pull/2#issuecomment-8096982483)
 
-**Prototype · Python 3.9+ · Standard library only.** The CLI reads local files offline. Each physical line counts as one event.
+![LogBudget example showing one line in each run, growing from 21 to 41 bytes against a 20% limit](https://raw.githubusercontent.com/DaMingD/LogBudget/main/assets/budget-example.svg)
+
+One extra field nearly doubled the size of this checkout event. A line-count check would have missed it. Reproduce the result below, or start in [report-only mode](#compare-existing-files) to see changes without blocking merges.
 
 ## Try it
+
+The CLI uses Python 3.9+ and the standard library. It reads files locally and counts each physical line as one event.
 
 ```sh
 git clone https://github.com/DaMingD/LogBudget.git
@@ -16,7 +24,7 @@ printf '%s\n' '{"event":"checkout","payload":"example"}' > after.jsonl
 python3 logbudget.py before.jsonl after.jsonl --jsonl
 ```
 
-This example intentionally exits with code 1. The event count stayed constant, but the extra field nearly doubled the log size.
+The example exceeds the default 20% budget and exits with code 1.
 
 ```text
 FAIL bytes_per_unit
@@ -74,6 +82,10 @@ The action runs the baseline first and the candidate second. Each starts in a fr
 
 ### Post an updatable PR report
 
+[![Summary of PR 2 showing 213 bytes and one required signal on both commits](https://raw.githubusercontent.com/DaMingD/LogBudget/main/assets/pr-report.svg)](https://github.com/DaMingD/LogBudget/pull/2#issuecomment-8096982483)
+
+This condensed view uses the results from LogBudget’s own PR #2. The bot updates its existing Markdown comment when you push another commit.
+
 [See a live report](https://github.com/DaMingD/LogBudget/pull/2#issuecomment-8096982483). The comparison always writes an Actions summary. To also show it in the PR conversation, append this second job under `jobs`, alongside `compare` above.
 
 ```yaml
@@ -130,7 +142,7 @@ This example starts in report-only mode. Remove `fail-on-regression: 'false'` to
 
 Use `${{ steps.logbudget.outputs.status }}` to branch on `pass`, `fail` or `error`. The `exit-code` output keeps the original comparison code even in report-only mode. The `report` output contains compact JSON for completed comparisons. Field names and required signal text can appear in the summary, so keep secrets out of both.
 
-See the [CI workflow](.github/workflows/ci.yml) for runnable examples. Manual runs also check the two expected failure paths.
+See the [CI workflow](https://github.com/DaMingD/LogBudget/blob/main/.github/workflows/ci.yml) for runnable examples. Manual runs also check the two expected failure paths.
 
 ## CLI options
 
@@ -142,7 +154,7 @@ python3 logbudget.py baseline.log candidate.log \
   --require payment_failed --json
 ```
 
-Here one unit is a request. By default each file represents one run.
+Here one unit is a request. A run with twice the requests and twice the log volume has the same bytes per request. By default each file represents one run.
 
 | Option | Behavior |
 | --- | --- |
@@ -158,7 +170,7 @@ Exit codes are **0** for pass, **1** for regression, and **2** for invalid input
 
 ## Reproduce the validation
 
-The optional replay suite requires uv, Node.js, curl and network access. It downloads and runs selected upstream code at pinned commits in a temporary directory. Review [the runner](validation/verify.py) before running it.
+The optional replay suite requires uv, Node.js, curl and network access. It downloads and runs selected upstream code at pinned commits in a temporary directory. Review [the runner](https://github.com/DaMingD/LogBudget/blob/main/validation/verify.py) before running it.
 
 ```sh
 uv run validation/verify.py
@@ -168,4 +180,4 @@ The suite compares functions before and after logging changes in [Longhorn](http
 
 ## License
 
-LogBudget is available under the [MIT License](LICENSE). Third-party code downloaded by the optional validation suite remains subject to its respective licenses.
+LogBudget is available under the [MIT License](https://github.com/DaMingD/LogBudget/blob/main/LICENSE). Third-party code downloaded by the optional validation suite remains subject to its respective licenses.

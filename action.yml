@@ -1,5 +1,5 @@
 name: LogBudget
-description: Compare log volume per workload unit and check for missing signals.
+description: Catch logging regressions in pull requests. Flag log growth, oversized lines, and missing critical events.
 branding:
   icon: bar-chart-2
   color: blue
