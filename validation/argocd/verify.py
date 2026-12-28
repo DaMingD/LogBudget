@@ -29,7 +29,9 @@ def source(repo, commit, path, digest):
 
 def emitter(commit, digest, name):
     text = source(ENGINE, commit, CONTROLLER, digest)
-    body = re.search(r"^func logTriggerResults\(.*?\n}", text, re.MULTILINE | re.DOTALL).group()
+    body = re.search(
+        r"^func logTriggerResults\(.*?\n}", text, re.MULTILINE | re.DOTALL
+    ).group()
     return body.replace("logTriggerResults", name).replace(
         "triggers.ConditionResult", "Result"
     )
@@ -59,7 +61,7 @@ def build(root):
     ]
     template = (HERE / "replay.go.in").read_text()
     (root / "main.go").write_text(
-        template.replace("// UPSTREAM", "\n".join([baseline, patched, formatter]))
+        template.replace("// UPSTREAM", f"{baseline}\n{patched}\n{formatter}")
     )
     for filename in ("go.mod", "go.sum"):
         shutil.copyfile(HERE / filename, root / filename)
@@ -130,6 +132,7 @@ def compare(before, after, regression):
             "--require",
             END,
         ],
+        check=False,
         stdout=subprocess.PIPE,
     )
     if run.returncode != int(regression):
