@@ -1,5 +1,5 @@
 name: LogBudget
-description: Catch logging regressions in pull requests. Flag log growth, oversized lines, and missing critical events.
+description: Catch logging regressions in pull requests. Check log growth, errors, warnings, repeated messages, oversized lines and missing events.
 branding:
   icon: bar-chart-2
   color: blue
@@ -31,6 +31,14 @@ inputs:
   byte-tolerance:
     description: Ignore byte increases up to this many bytes per unit
     default: '0'
+  max-duplicate-count:
+    description: Maximum repeats of one candidate event after its first occurrence
+  duplicate-key:
+    description: Group by a single JSON string field (requires jsonl and max-duplicate-count)
+  max-errors:
+    description: Maximum candidate ERROR, CRITICAL and FATAL events combined
+  max-warnings:
+    description: Maximum candidate WARN and WARNING events combined
   max-line-bytes:
     description: Optional maximum candidate line length in bytes
   require:
@@ -74,6 +82,10 @@ runs:
         LB_AFTER: ${{ inputs.candidate-units }}
         LB_GROWTH: ${{ inputs.growth }}
         LB_TOLERANCE: ${{ inputs.byte-tolerance }}
+        LB_MAX_DUPLICATE_COUNT: ${{ inputs.max-duplicate-count }}
+        LB_DUPLICATE_KEY: ${{ inputs.duplicate-key }}
+        LB_MAX_ERRORS: ${{ inputs.max-errors }}
+        LB_MAX_WARNINGS: ${{ inputs.max-warnings }}
         LB_LIMIT: ${{ inputs.max-line-bytes }}
         LB_REQUIRE: ${{ inputs.require }}
         LB_JSONL: ${{ inputs.jsonl }}

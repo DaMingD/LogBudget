@@ -48,6 +48,17 @@ jobs:
           echo '{"event":"checkout"}' > baseline.jsonl
           cat baseline.jsonl baseline.jsonl > double.jsonl
           echo '{"event":"checkout","payload":"example"}' > large.jsonl
+          echo 'INFO ready' > before.log
+          echo 'ERROR down' > after.log
+      - name: Catch an error with unchanged log size
+        id: levels
+        uses: ./
+        with:
+          baseline: before.log
+          candidate: after.log
+          max-errors: '0'
+          max-warnings: '5'
+          fail-on-regression: 'false'
       - name: Accept twice the traffic
         id: normal
         uses: ./
@@ -57,6 +68,17 @@ jobs:
           candidate-units: '2'
           require: checkout
           jsonl: 'true'
+      - name: Catch duplicate events independently of traffic
+        id: duplicates
+        uses: ./
+        with:
+          baseline: baseline.jsonl
+          candidate: double.jsonl
+          candidate-units: '2'
+          jsonl: 'true'
+          duplicate-key: event
+          max-duplicate-count: '0'
+          fail-on-regression: 'false'
       - name: Detect growth in report-only mode
         id: growth
         uses: ./
@@ -67,11 +89,15 @@ jobs:
           fail-on-regression: 'false'
       - name: Verify action outputs
         env:
+          DUPLICATES: ${{ steps.duplicates.outputs.report }}
+          LEVELS: ${{ steps.levels.outputs.report }}
           NORMAL: ${{ steps.normal.outputs.status }}
           GROWTH: ${{ steps.growth.outputs.status }}
           CODE: ${{ steps.growth.outputs.exit-code }}
           REPORT: ${{ steps.growth.outputs.report }}
         run: |
+          python3 -c 'import json, os; r = json.loads(os.environ["LEVELS"]); assert r["issues"] == ["max_errors"] and r["level_limits"] == {"errors": 0, "warnings": 5}'
+          python3 -c 'import json, os; r = json.loads(os.environ["DUPLICATES"]); assert r["issues"] == ["max_duplicate_count"] and r["candidate"]["duplicates"]["max"] == 1'
           test "$NORMAL" = pass
           test "$GROWTH" = fail
           test "$CODE" = 1

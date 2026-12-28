@@ -39,6 +39,14 @@ def compare(paths):
     )
     if env.get("LB_LIMIT"):
         args.append("--max-line-bytes=" + env["LB_LIMIT"])
+    for name in ("errors", "warnings"):
+        value = env.get("LB_MAX_" + name.upper())
+        if value:
+            args.append(f"--max-{name}={value}")
+    if env.get("LB_MAX_DUPLICATE_COUNT"):
+        args.append("--max-duplicate-count=" + env["LB_MAX_DUPLICATE_COUNT"])
+    if env.get("LB_DUPLICATE_KEY"):
+        args.append("--duplicate-key=" + env["LB_DUPLICATE_KEY"])
     for signal in env.get("LB_REQUIRE", "").splitlines():
         if signal.strip():
             args.append("--require=" + signal)

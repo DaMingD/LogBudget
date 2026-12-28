@@ -1,14 +1,86 @@
 """Compare log files for equivalent workloads. Python 3.9+, standard library only."""
 
 import argparse
+import hashlib
+import heapq
 import json
 import math
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
+TIMESTAMP = r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?"
+TEXT_LEVEL = re.compile(
+    r"^\s*"
+    r"(?:\[([a-zA-Z]+)\]|([a-zA-Z]+)(?=[:\s]|$))"
+)
+TIME_PREFIX = re.compile(rf"^\s*(?:{TIMESTAMP}|\[{TIMESTAMP}\])\s+")
+TIME_FIELDS = {"timestamp", "@timestamp", "time", "ts"}
 
-def scan(path, required, structured):
+
+def fingerprint(text, obj, key):
+    if obj is None:
+        value = TIME_PREFIX.sub("", text.rstrip("\r\n"))
+    elif key is not None:
+        value = obj.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("duplicate key must contain a nonempty string")
+    else:
+        payload = {k: v for k, v in obj.items() if k not in TIME_FIELDS}
+        value = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(value.encode()).digest()
+
+
+class Repetitions:
+    def __init__(self, key):
+        self.key = key
+        self.counts = Counter()
+        self.first = {}
+
+    def add(self, text, obj, line):
+        digest = fingerprint(text, obj, self.key)
+        self.first.setdefault(digest, line)
+        self.counts[digest] += 1
+
+    def stats(self):
+        return {
+            "total": sum(self.counts.values()) - len(self.counts),
+            "max": max(self.counts.values(), default=1) - 1,
+        }
+
+    def top(self, baseline):
+        ranked = heapq.nlargest(5, self.counts, key=self.counts.get)
+        return [
+            {
+                "first_line": self.first[digest],
+                "baseline": baseline.counts[digest],
+                "candidate": self.counts[digest],
+            }
+            for digest in ranked
+            if self.counts[digest] > 1
+        ]
+
+
+def severity(text, obj):
+    if obj is None:
+        match = TEXT_LEVEL.match(TIME_PREFIX.sub("", text))
+        value = (match[1] or match[2]) if match else None
+    else:
+        value = obj.get("level", obj.get("severity"))
+    if isinstance(value, str):
+        level = value.strip().upper()
+        if level in ("ERROR", "CRITICAL", "FATAL"):
+            return "errors"
+        if level in ("WARN", "WARNING"):
+            return "warnings"
+        if level in ("TRACE", "DEBUG", "INFO", "NOTICE"):
+            return "other"
+    raise ValueError("missing or unsupported log level")
+
+
+def scan(path, required, structured, limits=None, repetitions=None):
+    levels = {"errors": 0, "warnings": 0, "other": 0}
     counts = Counter()
     fields = Counter()
     total = lines = largest = 0
@@ -17,7 +89,8 @@ def scan(path, required, structured):
             total += len(raw)
             lines += 1
             largest = max(largest, len(raw))
-            if required or structured:
+            if required or structured or limits or repetitions:
+                obj = None
                 text = raw.decode("utf-8")
                 counts.update(key for key in required if key in text)
                 if structured:
@@ -30,7 +103,16 @@ def scan(path, required, structured):
                                 value, ensure_ascii=False, separators=(",", ":")
                             ).encode()
                         )
+                try:
+                    if limits:
+                        levels[severity(text, obj)] += 1
+                    if repetitions:
+                        repetitions.add(text, obj, lines)
+                except ValueError as exc:
+                    raise ValueError(f"{path}:{lines}: {exc}") from exc
     return {
+        **({"duplicates": repetitions.stats()} if repetitions else {}),
+        **({"levels": levels} if limits else {}),
         "bytes": total,
         "lines": lines,
         "peak": largest,
@@ -39,9 +121,25 @@ def scan(path, required, structured):
     }
 
 
-def compare(a, b, units, growth, required, peak, tolerance, allow_empty):
+def compare(
+    a,
+    b,
+    units,
+    growth,
+    required,
+    peak,
+    tolerance,
+    allow_empty,
+    limits=None,
+    duplicate_limit=None,
+):
     left, right = units
     issues = []
+    if duplicate_limit is not None and b["duplicates"]["max"] > duplicate_limit:
+        issues.append("max_duplicate_count")
+    for name, limit in (limits or {}).items():
+        if b["levels"][name] > limit:
+            issues.append("max_" + name)
     for key in ("bytes", "lines"):
         if (
             key == "bytes"
@@ -64,6 +162,7 @@ def compare(a, b, units, growth, required, peak, tolerance, allow_empty):
         k: round(v / right - a["fields"][k] / left, 3) for k, v in b["fields"].items()
     }
     return {
+        **({"level_limits": limits} if limits else {}),
         "status": "fail" if issues else "pass",
         "issues": issues,
         "units": units,
@@ -102,6 +201,24 @@ def main():
         default=[],
         help="Literal substring whose matching lines per unit must not drop. Repeatable.",
     )
+    p.add_argument(
+        "--max-errors",
+        type=int,
+        help="Maximum candidate ERROR, CRITICAL and FATAL events combined",
+    )
+    p.add_argument(
+        "--max-warnings",
+        type=int,
+        help="Maximum candidate WARN and WARNING events combined",
+    )
+    p.add_argument(
+        "--max-duplicate-count",
+        type=int,
+        help="Allowed repetitions per candidate event after its first occurrence",
+    )
+    p.add_argument(
+        "--duplicate-key", help="Group JSON events by this top-level string field alone"
+    )
     p.add_argument("--max-line-bytes", type=int, help="Includes line terminator")
     p.add_argument(
         "--jsonl",
@@ -121,8 +238,26 @@ def main():
         help="Allow intentional silence in candidate only; required signals still checked",
     )
     args = p.parse_args()
+    if args.duplicate_key is not None and (
+        not args.jsonl
+        or args.max_duplicate_count is None
+        or not args.duplicate_key.strip()
+    ):
+        p.error(
+            "--duplicate-key requires a field name, --jsonl and --max-duplicate-count"
+        )
+    limits = {
+        name: value
+        for name, value in (
+            ("errors", args.max_errors),
+            ("warnings", args.max_warnings),
+        )
+        if value is not None
+    }
     if (
-        min(args.units) <= 0
+        any(value < 0 for value in limits.values())
+        or (args.max_duplicate_count is not None and args.max_duplicate_count < 0)
+        or min(args.units) <= 0
         or args.byte_tolerance < 0
         or not math.isfinite(args.growth)
         or args.growth < 0
@@ -132,9 +267,11 @@ def main():
         p.error("invalid workload, threshold or signal")
     required = sorted(set(args.require))
     try:
-        a, b = [
-            scan(path, required, args.jsonl) for path in (args.baseline, args.candidate)
-        ]
+        tracking = args.max_duplicate_count is not None
+        before = Repetitions(args.duplicate_key) if tracking else None
+        after = Repetitions(args.duplicate_key) if tracking else None
+        a = scan(args.baseline, required, args.jsonl, limits, before)
+        b = scan(args.candidate, required, args.jsonl, limits, after)
         if not a["lines"] and not b["lines"]:
             raise ValueError("both logs empty: no evidence")
         result = compare(
@@ -146,7 +283,12 @@ def main():
             args.max_line_bytes,
             args.byte_tolerance,
             args.allow_empty,
+            limits,
+            args.max_duplicate_count,
         )
+        if tracking:
+            result["duplicate_limit"] = args.max_duplicate_count
+            result["top_duplicates"] = after.top(before)
     except (ValueError, OSError, OverflowError) as exc:
         p.error(str(exc))
     if args.json:
@@ -160,6 +302,18 @@ def main():
                 a["bytes"] / args.units[0], b["bytes"] / args.units[1]
             )
         )
+        for name, limit in limits.items():
+            print(
+                f"{name:12} {a['levels'][name]:>12,} -> {b['levels'][name]:>12,} (max {limit})"
+            )
+        if tracking:
+            print(
+                f"Max repeats: {a['duplicates']['max']} -> {b['duplicates']['max']} (limit {args.max_duplicate_count})"
+            )
+            for row in result["top_duplicates"]:
+                print(
+                    f"Candidate line {row['first_line']}: {row['baseline']} -> {row['candidate']} occurrences"
+                )
         for k, v in result["added_value_bytes_per_unit"].items():
             print(f"{k!r}: +{v:g} value bytes/unit")
     return int(bool(result["issues"]))

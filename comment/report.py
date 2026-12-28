@@ -58,6 +58,15 @@ def summary(report):
     )
     if a["lines"] and b["lines"]:
         rows.append(("Bytes / line", a["bytes"] / a["lines"], b["bytes"] / b["lines"]))
+    if "duplicate_limit" in report:
+        cap = fmt(number(report["duplicate_limit"]))
+        for key, name in (
+            ("total", "Total repeats"),
+            ("max", f"Most repeats of one event (max {cap})"),
+        ):
+            rows.append(
+                (name, number(a["duplicates"][key]), number(b["duplicates"][key]))
+            )
     mode = "Blocking" if policy["blocking"] else "Report only"
     lines = [
         f"## LogBudget · {result}",
@@ -72,6 +81,21 @@ def summary(report):
     for name, left, right in rows:
         lines.append(f"| {name} | {fmt(left)} | {fmt(right)} | {change(left, right)} |")
     tips = []
+    if "max_duplicate_count" in issues:
+        tips.append(
+            "**Repeat limit exceeded.** Check the candidate lines below for retries or duplicate log handlers."
+        )
+    for name in ("errors", "warnings"):
+        if name in report.get("level_limits", {}):
+            limit = number(report["level_limits"][name])
+            before, after = number(a["levels"][name]), number(b["levels"][name])
+            lines.append(
+                f"| {name.title()} (max {fmt(limit)}) | {fmt(before)} | {fmt(after)} | {change(before, after)} |"
+            )
+            if "max_" + name in issues:
+                tips.append(
+                    f"**{name.title()} exceeded the limit.** Found {fmt(after)} events in the candidate, allowed {fmt(limit)}."
+                )
     if "bytes_per_unit" in issues:
         tips.append(
             "**Bytes per unit exceeded the budget.** Compare message sizes and repeated payloads."
@@ -96,6 +120,21 @@ def summary(report):
         tips.append("Total bytes increased, but bytes per workload unit did not.")
     if tips:
         lines += ["", "### Findings", ""] + ["- " + tip for tip in tips]
+    if report.get("top_duplicates"):
+        lines += [
+            "",
+            "### Most repeated candidate events",
+            "",
+            "| First candidate line | Baseline occurrences | Candidate occurrences | Candidate repeats |",
+            "|---:|---:|---:|---:|",
+        ]
+        for item in report["top_duplicates"][:5]:
+            line, baseline, candidate = (
+                number(item[k]) for k in ("first_line", "baseline", "candidate")
+            )
+            lines.append(
+                f"| {fmt(line)} | {fmt(baseline)} | {fmt(candidate)} | {fmt(candidate - 1)} |"
+            )
     fields = report["added_value_bytes_per_unit"]
     if fields:
         lines += [
