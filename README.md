@@ -234,7 +234,9 @@ Here one unit is a request. A run with twice the requests and twice the log volu
 
 Exit codes are **0** for pass, **1** for regression, and **2** for invalid input, including two empty files. Choose thresholds for your workload. A small change can look large in percentage terms. LogBudget measures captured output and does not estimate a cloud bill.
 
-## Case study
+## Case studies
+
+[Argo CD notification logs](https://github.com/DaMingD/LogBudget/tree/main/validation/argocd) · Two proposed changes reduced INFO output from 10 lines to 2 in a single-cycle replay. See how LogBudget caught seven repeats when the original behavior returned.
 
 [Comparing two LiteLLM proxy releases](https://github.com/DaMingD/LogBudget/tree/main/validation/litellm) · In a controlled run, rejected requests produced 42% more log bytes than successful requests despite emitting fewer lines. Replay the comparison and a duplicate-log control without a provider key.
 

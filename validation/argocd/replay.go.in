@@ -1,0 +1,51 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"time"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// Only the fields accessed by logTriggerResults are needed.
+type Result struct {
+	OncePer   string
+	Triggered bool
+	Templates []string
+}
+
+// UPSTREAM
+
+func main() {
+	log.SetOutput(os.Stdout)
+	log.SetLevel(log.InfoLevel)
+	if os.Args[2] == "debug" {
+		log.SetLevel(log.DebugLevel)
+	}
+	var formatter log.Formatter = &log.JSONFormatter{}
+	emit := baseline
+	switch os.Args[1] {
+	case "formatter":
+		formatter = NewNotificationTriggerResultFormatter(formatter)
+	case "engine":
+		emit = patched
+	}
+	log.SetFormatter(formatter)
+	// A fixed offset keeps the timestamp width identical in every time zone.
+	clock := time.Date(2026, 6, 1, 7, 45, 18, 0, time.FixedZone("test", -5*3600))
+	entry := log.WithField("resource", "namespace/resource").WithTime(clock)
+	entry.Info("Start processing")
+	results := make([]Result, 8)
+	for i := range results {
+		results[i].Templates = []string{"github-pr-comment"}
+	}
+	emit(entry, "github-pr", results)
+	entry.Info("Processing completed")
+	if len(os.Args) > 3 {
+		entry.Warn("control warning")
+		entry.Error("control error")
+		entry.Info("Trigger 'control' FAILED | revision:  | templates: [test]")
+		emit(entry, "github-pr", []Result{{Triggered: true, OncePer: "123456789", Templates: []string{"test"}}})
+	}
+}
