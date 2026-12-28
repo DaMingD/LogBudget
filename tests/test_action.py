@@ -30,6 +30,8 @@ class ActionTest(unittest.TestCase):
                 LB_LIMIT="",
                 LB_MAX_DUPLICATE_COUNT="",
                 LB_DUPLICATE_KEY="",
+                LB_IGNORE_FIELD="",
+                LB_NORMALIZE="",
                 LB_MAX_ERRORS="",
                 LB_MAX_WARNINGS="",
             )
@@ -74,6 +76,142 @@ class ActionTest(unittest.TestCase):
         self.assertIn("| 1 | 1 | 2 | 1 |", summary)
         self.assertIn("Repeat limit exceeded", summary)
         self.assertNotIn("secret", summary + json.dumps(report))
+
+    def test_klog_replay(self):
+        data = "".join(
+            f'Jan 02 17:14:0{i} host kubelet[123]: E0102 17:14:0{i}.123456  123 probe.go:{line}] "{kind} probe" pod="private-{i}"\n'
+            for i, (kind, line) in enumerate(
+                [("Startup", 197), ("Readiness", 209)] * 3 + [("Startup", 197)]
+            )
+        )
+        report, _ = self.compare(data, data, 0, LB_MAX_DUPLICATE_COUNT="0")
+        self.assertEqual(report["candidate"]["duplicates"]["max"], 0)
+        report, summary = self.compare(
+            data,
+            data,
+            1,
+            LB_NORMALIZE="klog",
+            LB_MAX_DUPLICATE_COUNT="2",
+            LB_MAX_ERRORS="7",
+            LB_REQUIRE="private-0",
+        )
+        self.assertEqual(report["issues"], ["max_duplicate_count"])
+        self.assertEqual(report["candidate"]["bytes"], len(data.encode()))
+        self.assertEqual(report["candidate"]["levels"]["errors"], 7)
+        self.assertEqual(report["candidate"]["duplicates"], {"total": 5, "max": 3})
+        self.assertEqual([x["candidate"] for x in report["top_duplicates"]], [4, 3])
+        self.assertIn("klog severity", summary)
+        self.assertNotIn("private-1", summary + json.dumps(report))
+
+    def test_klog_severity_source_and_message(self):
+        data = (
+            'I0102 12:34:56.123456  8 x.go:1] "retry" pod="p"\n'
+            'W0102 12:34:56.123456  8 x.go:1] "retry" pod="q"\n'
+            'I0102 12:34:56.123456  8 x.go:2] "retry"\n'
+            'I0102 12:34:56.123456  8 x.go:1] "done"\n'
+            "F0102 12:34:56 x.go:1] fatal issue\n"
+        )
+        report, _ = self.compare(
+            data,
+            data,
+            1,
+            LB_NORMALIZE="klog",
+            LB_MAX_DUPLICATE_COUNT="0",
+            LB_MAX_ERRORS="0",
+            LB_MAX_WARNINGS="0",
+        )
+        self.assertEqual(report["issues"], ["max_errors", "max_warnings"])
+        self.assertEqual(report["candidate"]["duplicates"]["total"], 0)
+
+    def test_klog_malformed(self):
+        first = 'I0102 12:34:56.123456 8 x.go:1] "ok"\n'
+        for bad in [
+            "private",
+            'E0102 12:34:56 x.go:2] "private',
+            'E0102 12:34:56 x.go:2] "ok" private',
+        ]:
+            _, summary = self.compare(
+                first,
+                first + bad,
+                2,
+                LB_NORMALIZE="klog",
+                LB_MAX_DUPLICATE_COUNT="1",
+                LB_FAIL="false",
+            )
+            self.assertIn(":2:", summary)
+            self.assertNotIn("private", summary)
+
+    def test_ignore_fields_preserves_raw_metrics(self):
+        before = '{"level":"INFO","msg":"ok","request":"a","pod":"p"}\n'
+        after = (
+            before
+            + '{"pod":"q","request":"long-secret-id","msg":"ok","level":"INFO"}\n'
+        )
+        report, summary = self.compare(
+            before,
+            after,
+            1,
+            LB_JSONL="true",
+            LB_AFTER="2",
+            LB_IGNORE_FIELD="request\npod",
+            LB_MAX_DUPLICATE_COUNT="0",
+            LB_GROWTH="100",
+        )
+        self.assertEqual(report["issues"], ["max_duplicate_count"])
+        self.assertEqual(report["candidate"]["bytes"], len(after.encode()))
+        self.assertGreater(report["added_value_bytes_per_unit"]["request"], 0)
+        self.assertIn("excluding configured fields", summary)
+        self.assertNotIn("long-secret-id", summary + json.dumps(report))
+
+    def test_composite_keys(self):
+        rows = [
+            ("INFO", "a", "bc"),
+            ("INFO", "ab", "c"),
+            ("WARN", "a", "bc"),
+            ("INFO", "a", "bc"),
+        ]
+        data = "".join(
+            json.dumps(dict(zip(("level", "source", "msg"), row), id=i)) + "\n"
+            for i, row in enumerate(rows)
+        )
+        report, summary = self.compare(
+            data,
+            data,
+            0,
+            LB_JSONL="true",
+            LB_DUPLICATE_KEY="level\nsource\nmsg",
+            LB_MAX_DUPLICATE_COUNT="1",
+        )
+        self.assertEqual(report["candidate"]["duplicates"], {"total": 1, "max": 1})
+        self.assertIn("selected JSON fields", summary)
+        self.assertEqual(report["normalization"], "selected_fields")
+
+    def test_normalization_invalid(self):
+        for options in [
+            {"LB_NORMALIZE": "klog"},
+            {"LB_NORMALIZE": "unknown", "LB_MAX_DUPLICATE_COUNT": "1"},
+            {"LB_NORMALIZE": "klog", "LB_MAX_DUPLICATE_COUNT": "1", "LB_JSONL": "true"},
+            {"LB_IGNORE_FIELD": "id", "LB_MAX_DUPLICATE_COUNT": "1"},
+            {"LB_JSONL": "true", "LB_IGNORE_FIELD": "id"},
+            {
+                "LB_JSONL": "true",
+                "LB_IGNORE_FIELD": "id",
+                "LB_MAX_DUPLICATE_COUNT": "1",
+            },
+            {
+                "LB_JSONL": "true",
+                "LB_IGNORE_FIELD": "other",
+                "LB_DUPLICATE_KEY": "id",
+                "LB_MAX_DUPLICATE_COUNT": "1",
+            },
+            {
+                "LB_JSONL": "true",
+                "LB_DUPLICATE_KEY": "id\nmsg",
+                "LB_MAX_DUPLICATE_COUNT": "1",
+            },
+        ]:
+            with self.subTest(options=options):
+                self.compare('{"id":"a"}', '{"id":"a"}', 2, **options)
 
     def test_duplicate_boundary_and_timestamp(self):
         data = (

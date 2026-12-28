@@ -73,6 +73,13 @@ def summary(report):
         "",
         f"**{mode}** · Growth limit {fmt(number(policy['growth']))}% per unit",
     ]
+    grouping = {
+        "klog": "klog severity, source and message",
+        "ignore_fields": "JSON excluding configured fields",
+        "selected_fields": "selected JSON fields",
+    }.get(report.get("normalization"))
+    if grouping:
+        lines[-1] += f" · Duplicate grouping: {grouping}"
     if policy["tolerance"]:
         lines[-1] += f" · Byte tolerance {fmt(number(policy['tolerance']))} per unit"
     if policy["limit"]:

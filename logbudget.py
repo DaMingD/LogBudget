@@ -19,27 +19,67 @@ TIME_PREFIX = re.compile(rf"^\s*(?:{TIMESTAMP}|\[{TIMESTAMP}\])\s+")
 TIME_FIELDS = {"timestamp", "@timestamp", "time", "ts"}
 
 
-def fingerprint(text, obj, key):
+KLOG_HEADER = re.compile(
+    r"^(?:(?:[A-Za-z]{3}\s+\d{1,2} \d\d:\d\d:\d\d|"
+    rf"{TIMESTAMP})\s+\S+\s+[^\s:]+:\s+)?"
+    r"(?P<level>[IWEF])\d{4}\s+\d\d:\d\d:\d\d(?:\.\d+)?\s+"
+    r"(?:\d+\s+)?(?P<source>[^\s\]]+:\d+)\]\s+(?P<body>.+)$"
+)
+KLOG_LEVELS = {"I": "INFO", "W": "WARNING", "E": "ERROR", "F": "FATAL"}
+
+
+def parse_klog(text):
+    match = KLOG_HEADER.fullmatch(text.rstrip("\r\n"))
+    if not match:
+        raise ValueError("expected a single klog record")
+    message = match["body"]
+    if message.startswith('"'):
+        try:
+            message, end = json.JSONDecoder().raw_decode(message)
+        except ValueError:
+            raise ValueError("invalid quoted klog message") from None
+        tail = match["body"][end:]
+        if tail.strip() and not re.match(r"\s+[\w./-]+=", tail):
+            raise ValueError("unexpected text after klog message")
+    if not message.strip():
+        raise ValueError("empty klog message")
+    return {
+        "level": KLOG_LEVELS[match["level"]],
+        "source": match["source"],
+        "msg": message,
+    }
+
+
+def fingerprint(text, obj, keys, ignored):
     if obj is None:
         value = TIME_PREFIX.sub("", text.rstrip("\r\n"))
-    elif key is not None:
-        value = obj.get(key)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("duplicate key must contain a nonempty string")
     else:
-        payload = {k: v for k, v in obj.items() if k not in TIME_FIELDS}
+        if keys:
+            payload = {k: obj.get(k) for k in keys}
+            if any(not isinstance(v, str) or not v.strip() for v in payload.values()):
+                raise ValueError("duplicate key must contain a nonempty string")
+        else:
+            payload = {
+                k: v
+                for k, v in obj.items()
+                if k not in TIME_FIELDS and k not in ignored
+            }
+            if ignored and not payload:
+                raise ValueError("no fields left for duplicate detection")
         value = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(value.encode()).digest()
 
 
 class Repetitions:
-    def __init__(self, key):
-        self.key = key
+    def __init__(self, keys, ignored, klog):
+        self.keys = keys
+        self.ignored = ignored
+        self.klog = klog
         self.counts = Counter()
         self.first = {}
 
     def add(self, text, obj, line):
-        digest = fingerprint(text, obj, self.key)
+        digest = fingerprint(text, obj, self.keys, self.ignored)
         self.first.setdefault(digest, line)
         self.counts[digest] += 1
 
@@ -104,6 +144,8 @@ def scan(path, required, structured, limits=None, repetitions=None):
                             ).encode()
                         )
                 try:
+                    if repetitions and repetitions.klog:
+                        obj = parse_klog(text)
                     if limits:
                         levels[severity(text, obj)] += 1
                     if repetitions:
@@ -217,7 +259,21 @@ def main():
         help="Allowed repetitions per candidate event after its first occurrence",
     )
     p.add_argument(
-        "--duplicate-key", help="Group JSON events by this top-level string field alone"
+        "--duplicate-key",
+        action="append",
+        default=[],
+        help="Group JSON events by selected top-level string fields. Repeatable.",
+    )
+    p.add_argument(
+        "--ignore-field",
+        action="append",
+        default=[],
+        help="Ignore a top-level JSON field for duplicate matching only. Repeatable.",
+    )
+    p.add_argument(
+        "--normalize",
+        choices=["klog"],
+        help="Group klog text by severity, source location and message",
     )
     p.add_argument("--max-line-bytes", type=int, help="Includes line terminator")
     p.add_argument(
@@ -238,14 +294,19 @@ def main():
         help="Allow intentional silence in candidate only; required signals still checked",
     )
     args = p.parse_args()
-    if args.duplicate_key is not None and (
-        not args.jsonl
-        or args.max_duplicate_count is None
-        or not args.duplicate_key.strip()
-    ):
-        p.error(
-            "--duplicate-key requires a field name, --jsonl and --max-duplicate-count"
-        )
+    keys, ignored = set(args.duplicate_key), set(args.ignore_field)
+    tracking = args.max_duplicate_count is not None
+    if args.normalize and (args.jsonl or not tracking):
+        p.error("--normalize klog requires --max-duplicate-count and text input")
+    if keys or ignored:
+        if not args.jsonl or not tracking:
+            p.error(
+                "--duplicate-key and --ignore-field require --jsonl and --max-duplicate-count"
+            )
+        if keys and ignored:
+            p.error("choose either --duplicate-key or --ignore-field")
+        if any(not field.strip() for field in keys | ignored):
+            p.error("expected nonempty field names")
     limits = {
         name: value
         for name, value in (
@@ -267,9 +328,12 @@ def main():
         p.error("invalid workload, threshold or signal")
     required = sorted(set(args.require))
     try:
-        tracking = args.max_duplicate_count is not None
-        before = Repetitions(args.duplicate_key) if tracking else None
-        after = Repetitions(args.duplicate_key) if tracking else None
+        before = (
+            Repetitions(keys, ignored, args.normalize == "klog") if tracking else None
+        )
+        after = (
+            Repetitions(keys, ignored, args.normalize == "klog") if tracking else None
+        )
         a = scan(args.baseline, required, args.jsonl, limits, before)
         b = scan(args.candidate, required, args.jsonl, limits, after)
         if not a["lines"] and not b["lines"]:
@@ -287,6 +351,12 @@ def main():
             args.max_duplicate_count,
         )
         if tracking:
+            if args.normalize or ignored or len(keys) > 1:
+                result["normalization"] = (
+                    "klog"
+                    if args.normalize
+                    else ("ignore_fields" if ignored else "selected_fields")
+                )
             result["duplicate_limit"] = args.max_duplicate_count
             result["top_duplicates"] = after.top(before)
     except (ValueError, OSError, OverflowError) as exc:
@@ -295,6 +365,8 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(result["status"].upper(), *result["issues"])
+        if "normalization" in result:
+            print("Duplicate grouping:", result["normalization"])
         for k in ("lines", "bytes", "peak"):
             print(f"{k:12} {a[k]:>12,} -> {b[k]:>12,}")
         print(

@@ -1,5 +1,5 @@
 name: LogBudget
-description: Catch logging regressions in pull requests. Check log growth, errors, warnings, repeated messages, oversized lines and missing events.
+description: Catch logging regressions in pull requests. Detect log growth, repeated Kubernetes or JSON events, errors and missing signals.
 branding:
   icon: bar-chart-2
   color: blue
@@ -34,7 +34,11 @@ inputs:
   max-duplicate-count:
     description: Maximum repeats of one candidate event after its first occurrence
   duplicate-key:
-    description: Group by a single JSON string field (requires jsonl and max-duplicate-count)
+    description: Group by top-level JSON string fields, one per line
+  ignore-field:
+    description: Ignore top-level JSON fields for duplicate matching only, one per line
+  normalize:
+    description: Set to klog to group Kubernetes text logs by severity, source and message
   max-errors:
     description: Maximum candidate ERROR, CRITICAL and FATAL events combined
   max-warnings:
@@ -83,6 +87,8 @@ runs:
         LB_GROWTH: ${{ inputs.growth }}
         LB_TOLERANCE: ${{ inputs.byte-tolerance }}
         LB_MAX_DUPLICATE_COUNT: ${{ inputs.max-duplicate-count }}
+        LB_NORMALIZE: ${{ inputs.normalize }}
+        LB_IGNORE_FIELD: ${{ inputs.ignore-field }}
         LB_DUPLICATE_KEY: ${{ inputs.duplicate-key }}
         LB_MAX_ERRORS: ${{ inputs.max-errors }}
         LB_MAX_WARNINGS: ${{ inputs.max-warnings }}

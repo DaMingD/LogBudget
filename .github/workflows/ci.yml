@@ -21,6 +21,8 @@ jobs:
           fetch-depth: 0
       - name: Test adapter and CLI
         run: python3 -m unittest discover -s tests -v
+      - name: Replay Kubernetes probe logs offline
+        run: python3 validation/kubernetes/verify.py
       - name: Capture both revisions automatically
         id: capture
         uses: ./
@@ -50,6 +52,17 @@ jobs:
           echo '{"event":"checkout","payload":"example"}' > large.jsonl
           echo 'INFO ready' > before.log
           echo 'ERROR down' > after.log
+          echo 'E0102 17:14:16.001 123 probe.go:197] "Retry" pod="api-1"' > kube.log
+          echo 'E0102 17:14:21.002 456 probe.go:197] "Retry" pod="api-2"' >> kube.log
+      - name: Group Kubernetes records across Pods
+        id: klog
+        uses: ./
+        with:
+          baseline: kube.log
+          candidate: kube.log
+          normalize: klog
+          max-duplicate-count: '0'
+          fail-on-regression: 'false'
       - name: Catch an error with unchanged log size
         id: levels
         uses: ./
@@ -89,6 +102,7 @@ jobs:
           fail-on-regression: 'false'
       - name: Verify action outputs
         env:
+          KLOG: ${{ steps.klog.outputs.report }}
           DUPLICATES: ${{ steps.duplicates.outputs.report }}
           LEVELS: ${{ steps.levels.outputs.report }}
           NORMAL: ${{ steps.normal.outputs.status }}
@@ -98,6 +112,7 @@ jobs:
         run: |
           python3 -c 'import json, os; r = json.loads(os.environ["LEVELS"]); assert r["issues"] == ["max_errors"] and r["level_limits"] == {"errors": 0, "warnings": 5}'
           python3 -c 'import json, os; r = json.loads(os.environ["DUPLICATES"]); assert r["issues"] == ["max_duplicate_count"] and r["candidate"]["duplicates"]["max"] == 1'
+          python3 -c 'import json, os; r = json.loads(os.environ["KLOG"]); assert r["issues"] == ["max_duplicate_count"] and r["normalization"] == "klog"'
           test "$NORMAL" = pass
           test "$GROWTH" = fail
           test "$CODE" = 1

@@ -45,8 +45,17 @@ def compare(paths):
             args.append(f"--max-{name}={value}")
     if env.get("LB_MAX_DUPLICATE_COUNT"):
         args.append("--max-duplicate-count=" + env["LB_MAX_DUPLICATE_COUNT"])
-    if env.get("LB_DUPLICATE_KEY"):
-        args.append("--duplicate-key=" + env["LB_DUPLICATE_KEY"])
+    if env.get("LB_NORMALIZE"):
+        args.append("--normalize=" + env["LB_NORMALIZE"])
+    for key, option in (
+        ("LB_DUPLICATE_KEY", "duplicate-key"),
+        ("LB_IGNORE_FIELD", "ignore-field"),
+    ):
+        if env.get(key) and not env[key].strip():
+            raise ValueError(f"{option} requires a field name")
+        for field in env.get(key, "").splitlines():
+            if field.strip():
+                args.append(f"--{option}={field}")
     for signal in env.get("LB_REQUIRE", "").splitlines():
         if signal.strip():
             args.append("--require=" + signal)
