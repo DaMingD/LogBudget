@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: budget
-        uses: DaMingD/LogBudget@a03551c367df8b62707d3bbd80be25e6823dcc47
+        uses: DaMingD/LogBudget@f9b914c8abc803a51f937559cc8e9b8d5f9071ff
         with:
           command: python3 tests/workload.py
           growth: '20'
@@ -102,7 +102,7 @@ This condensed view uses the results from LogBudget’s own PR #2. The bot updat
     concurrency:
       group: logbudget-report-${{ github.event.pull_request.number }}
     steps:
-      - uses: DaMingD/LogBudget/comment@a03551c367df8b62707d3bbd80be25e6823dcc47
+      - uses: DaMingD/LogBudget/comment@f9b914c8abc803a51f937559cc8e9b8d5f9071ff
         with:
           report: ${{ needs.compare.outputs.report }}
 ```
@@ -118,7 +118,7 @@ Add this step after your tests produce two log files on the same runner. The act
 ```yaml
 - name: Check log budget
   id: logbudget
-  uses: DaMingD/LogBudget@a03551c367df8b62707d3bbd80be25e6823dcc47
+  uses: DaMingD/LogBudget@f9b914c8abc803a51f937559cc8e9b8d5f9071ff
   with:
     baseline: logs/baseline.log
     candidate: logs/candidate.log
@@ -135,7 +135,9 @@ This example starts in report-only mode. Remove `fail-on-regression: 'false'` to
 | `growth` | `20` | Allowed percentage increase in lines and bytes per unit |
 | `byte-tolerance` | `0` | Absolute allowance in bytes per unit |
 | `max-duplicate-count` | Unset | Maximum repeats of any one candidate event after its first occurrence |
-| `duplicate-key` | Unset | Group by one top-level string field in JSONL mode |
+| `duplicate-key` | Unset | Group by selected top-level JSON string fields, one per line |
+| `ignore-field` | Unset | Exclude top-level JSON fields from duplicate matching, one per line |
+| `normalize` | Unset | Use `klog` for Kubernetes text logs |
 | `max-errors` | Unset | Maximum ERROR, CRITICAL and FATAL events combined in the candidate |
 | `max-warnings` | Unset | Maximum WARN and WARNING events combined in the candidate |
 | `max-line-bytes` | Unset | Maximum candidate line size |
@@ -206,6 +208,56 @@ For a checked-out copy of the action, use the following step after creating the 
 
 Reports show up to five recurring candidate events, identified by their first line number (starting at 1), with occurrence counts on both sides. No message text or fingerprints are included in the duplicate table. The JSON report includes `top_duplicates`, `duplicate_limit` and each side's `duplicates.total` and `duplicates.max`. Tracking is off by default. When enabled, memory use grows with the number of distinct events.
 
+## Normalize dynamic fields
+
+Normalization changes how LogBudget groups repeats. Both files use the same rules. Byte counts, line counts, peak size, required signals and JSON field growth still use the original records. The limits apply to the whole candidate run. These options require `--max-duplicate-count` and are off by default.
+
+### Kubernetes text logs
+
+```sh
+printf '%s\n' 'E0102 17:14:16.863412 123 probe.go:197] "Startup probe failed" pod="api-1"' \
+  'E0102 17:14:21.863299 456 probe.go:197] "Startup probe failed" pod="api-2"' > kube.log
+python3 logbudget.py kube.log kube.log --normalize klog --max-duplicate-count 0
+```
+
+This intentionally checks one file against an absolute budget. The two events share a severity, source file and line, and message. The second occurrence fails the budget even though the PID, time and Pod changed. Without `--normalize klog`, the two lines are distinct.
+
+- Use single-line klog text, either bare or with a journal prefix such as `Jan 02 17:14:16 host kubelet[123]: `. Supported severity codes are I, W, E and F. Error and warning budgets use those codes.
+- A double-quoted message must use JSON-compatible escapes. All trailing structured context is excluded from grouping, including any error details in those fields. For unquoted messages the full message body remains significant. Moving a log statement to a different source line creates a different group.
+- Mixed formats and malformed headers fail with exit code 2. Use JSONL options for Kubernetes JSON logs.
+
+In a local replay of the [seven kubelet records in Kubernetes #135996](https://github.com/kubernetes/kubernetes/issues/135996), plain matching found zero repeats. Klog grouping counted four startup events and three readiness events, or five repeats in total.
+
+### JSON records
+
+Choose one of two approaches. Field names are literal, case-sensitive top-level keys.
+
+```sh
+# Keep all fields except the usual time fields and two volatile IDs.
+python3 logbudget.py before.jsonl after.jsonl --jsonl --max-duplicate-count 2 \
+  --ignore-field request_id --ignore-field trace_id
+
+# Match only when all three string fields agree.
+python3 logbudget.py before.jsonl after.jsonl --jsonl --max-duplicate-count 2 \
+  --duplicate-key level --duplicate-key component --duplicate-key msg
+```
+
+Excluded fields may be absent. Excluding all remaining fields is invalid. Every selected key must contain a nonempty string in every record. Include the level in the selected keys to keep warnings and errors separate. No values inside the message are rewritten.
+
+In a checked-out copy of the Action, use multiline inputs. Replace `ignore-field` with `duplicate-key` to select fields instead. For klog, replace both JSON inputs with `normalize: klog`.
+
+```yaml
+- uses: ./
+  with:
+    baseline: before.jsonl
+    candidate: after.jsonl
+    jsonl: 'true'
+    max-duplicate-count: '2'
+    ignore-field: |
+      request_id
+      trace_id
+```
+
 ## CLI options
 
 Capture logs from a baseline and a candidate using comparable inputs and the same logging settings. Supply workload counts separately if the runs differ in size.
@@ -224,7 +276,9 @@ Here one unit is a request. A run with twice the requests and twice the log volu
 | `--byte-tolerance N` | Ignore byte increases up to N bytes per unit. Line checks still apply. |
 | `--require TEXT` | Check that the rate of lines containing this literal text does not fall. Repeat for multiple signals. The baseline must contain each signal. |
 | `--max-duplicate-count N` | Allow up to N repeats per distinct event in the candidate. Zero allows one occurrence. |
-| `--duplicate-key FIELD` | Use only FIELD for grouping. Requires `--jsonl` and `--max-duplicate-count`. |
+| `--duplicate-key FIELD` | Group by one or more JSON string fields. Repeat for each key. |
+| `--ignore-field FIELD` | Exclude a JSON field from grouping. Repeat for each field. |
+| `--normalize klog` | Group Kubernetes text by severity, source location and message. |
 | `--max-errors N` | Cap the total number of candidate errors, including CRITICAL and FATAL. |
 | `--max-warnings N` | Cap the total number of candidate warnings (WARN or WARNING). |
 | `--max-line-bytes N` | Cap the largest candidate line, including its line ending. |
@@ -235,6 +289,8 @@ Here one unit is a request. A run with twice the requests and twice the log volu
 Exit codes are **0** for pass, **1** for regression, and **2** for invalid input, including two empty files. Choose thresholds for your workload. A small change can look large in percentage terms. LogBudget measures captured output and does not estimate a cloud bill.
 
 ## Case studies
+
+[Kubernetes kubelet logs](https://github.com/DaMingD/LogBudget/tree/main/validation/kubernetes) · Replay seven historical probe errors. Plain matching found zero repeats, while klog grouping found five. Run offline or verify the original issue sample.
 
 [Argo CD notification logs](https://github.com/DaMingD/LogBudget/tree/main/validation/argocd) · Two proposed changes reduced INFO output from 10 lines to 2 in a single-cycle replay. See how LogBudget caught seven repeats when the original behavior returned.
 
