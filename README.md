@@ -1,6 +1,6 @@
 # LogBudget
 
-**Catch logging regressions before you merge.** Run the same workload on both sides of a pull request. See which JSON fields grew, flag oversized lines, and check that critical events still appear.
+**Catch logging regressions before you merge.** Run the same workload on both sides of a pull request. Spot duplicate messages, set error and warning limits, and see which JSON fields grew.
 
 [![CI](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml/badge.svg)](https://github.com/DaMingD/LogBudget/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/DaMingD/LogBudget?color=2563eb)](https://github.com/DaMingD/LogBudget/releases/latest)
@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: budget
-        uses: DaMingD/LogBudget@73286127769f58586d47fe85cdcc28b81bb981ed
+        uses: DaMingD/LogBudget@a03551c367df8b62707d3bbd80be25e6823dcc47
         with:
           command: python3 tests/workload.py
           growth: '20'
@@ -102,7 +102,7 @@ This condensed view uses the results from LogBudget’s own PR #2. The bot updat
     concurrency:
       group: logbudget-report-${{ github.event.pull_request.number }}
     steps:
-      - uses: DaMingD/LogBudget/comment@73286127769f58586d47fe85cdcc28b81bb981ed
+      - uses: DaMingD/LogBudget/comment@a03551c367df8b62707d3bbd80be25e6823dcc47
         with:
           report: ${{ needs.compare.outputs.report }}
 ```
@@ -118,7 +118,7 @@ Add this step after your tests produce two log files on the same runner. The act
 ```yaml
 - name: Check log budget
   id: logbudget
-  uses: DaMingD/LogBudget@73286127769f58586d47fe85cdcc28b81bb981ed
+  uses: DaMingD/LogBudget@a03551c367df8b62707d3bbd80be25e6823dcc47
   with:
     baseline: logs/baseline.log
     candidate: logs/candidate.log
@@ -134,6 +134,10 @@ This example starts in report-only mode. Remove `fail-on-regression: 'false'` to
 | `baseline-units`, `candidate-units` | `1` each | Number of requests or other workload units in each run |
 | `growth` | `20` | Allowed percentage increase in lines and bytes per unit |
 | `byte-tolerance` | `0` | Absolute allowance in bytes per unit |
+| `max-duplicate-count` | Unset | Maximum repeats of any one candidate event after its first occurrence |
+| `duplicate-key` | Unset | Group by one top-level string field in JSONL mode |
+| `max-errors` | Unset | Maximum ERROR, CRITICAL and FATAL events combined in the candidate |
+| `max-warnings` | Unset | Maximum WARN and WARNING events combined in the candidate |
 | `max-line-bytes` | Unset | Maximum candidate line size |
 | `require` | Unset | One literal signal per line, each checked independently |
 | `jsonl` | `false` | Validate JSON objects and report growing fields |
@@ -143,6 +147,64 @@ This example starts in report-only mode. Remove `fail-on-regression: 'false'` to
 Use `${{ steps.logbudget.outputs.status }}` to branch on `pass`, `fail` or `error`. The `exit-code` output keeps the original comparison code even in report-only mode. The `report` output contains compact JSON for completed comparisons. Field names and required signal text can appear in the summary, so keep secrets out of both.
 
 See the [CI workflow](https://github.com/DaMingD/LogBudget/blob/main/.github/workflows/ci.yml) for runnable examples. Manual runs also check the two expected failure paths.
+
+## Set log level budgets
+
+A message can change from INFO to ERROR with almost no change in size. Try this example on a checkout containing the level options.
+
+```sh
+printf '%s\n' 'INFO ready' > before.log
+printf '%s\n' 'ERROR down' > after.log
+python3 logbudget.py before.log after.log --max-errors 0 --max-warnings 5
+```
+
+Both files contain 11 bytes. The command exits with code 1 and reports `max_errors`. To apply the same limits in GitHub Actions, use a revision containing these inputs for both the comparison and PR report actions. The example runs a checked-out copy of LogBudget.
+
+```yaml
+- uses: ./
+  with:
+    baseline: before.log
+    candidate: after.log
+    max-errors: '0'
+    max-warnings: '5'
+```
+
+Limits are inclusive, nonnegative totals for the **whole candidate run**. Baseline counts provide context. Workload units and growth tolerance do not change these limits. Leave both unset to skip level parsing. For the [LiteLLM example](https://github.com/DaMingD/LogBudget/tree/main/validation/litellm), use zero errors for normal traffic and allow 100 for the 100 intentionally rejected requests.
+
+- Plain text accepts a leading level such as `ERROR:` or `[WARN]`, optionally after a timestamp like `2026-12-28 00:51:28.173` or `2026-12-28T00:51:28Z`. Level words inside a message do not count.
+- With `--jsonl` or `jsonl: 'true'`, each record needs a top-level string `level` or, if absent, `severity`. Matching ignores case. TRACE, DEBUG, INFO and NOTICE are accepted without counting toward either cap.
+- With a cap enabled, every line in both files must have a recognized level. Unknown levels, blank lines and unprefixed traceback lines produce exit code 2, even in report-only mode. Use one JSON object per event for multiline messages.
+- JSON reports include `level_limits` and each side's `levels` counts. The job summary and PR report show the counts alongside each configured limit.
+
+## Detect repeated events
+
+A retry loop can crowd out other events without increasing log size. Here both runs contain three lines of equal length. The candidate repeats line 1 on line 3.
+
+```sh
+printf '%s\n' 'INFO step1' 'INFO step2' 'INFO step3' > before.log
+printf '%s\n' 'INFO step1' 'INFO step2' 'INFO step1' > after.log
+python3 logbudget.py before.log after.log --max-duplicate-count 0
+```
+
+This exits with code 1 and reports `max_duplicate_count`. The first occurrence is free. A limit of 2 permits three occurrences anywhere in the candidate, including nonconsecutive ones. Counts apply to the whole run, independent of workload units. Pick a limit that accounts for expected traffic. For example, a heartbeat emitted once per request in a 100-request test needs a limit of at least 99.
+
+- **Text** uses the UTF-8 line after removing its line ending and an optional leading date and time like `2026-12-28T00:51:28Z ` or `[2026-12-28 00:51:28.173] `. Case, level, IDs and remaining whitespace matter.
+- **JSONL** compares parsed objects without the top-level fields `timestamp`, `@timestamp`, `time` and `ts`. Key order and formatting are ignored. Request IDs and nested timestamps still distinguish events.
+- **Group by message** when IDs change on each request. Set `duplicate-key` to the exact field name. It must contain a nonempty string in every record on both sides. This groups identical messages even across different levels and components.
+
+For a checked-out copy of the action, use the following step after creating the JSONL files.
+
+```yaml
+- uses: ./
+  with:
+    baseline: before.jsonl
+    candidate: after.jsonl
+    jsonl: 'true'
+    max-duplicate-count: '2'
+    duplicate-key: message
+```
+
+Reports show up to five recurring candidate events, identified by their first line number (starting at 1), with occurrence counts on both sides. No message text or fingerprints are included in the duplicate table. The JSON report includes `top_duplicates`, `duplicate_limit` and each side's `duplicates.total` and `duplicates.max`. Tracking is off by default. When enabled, memory use grows with the number of distinct events.
 
 ## CLI options
 
@@ -161,6 +223,10 @@ Here one unit is a request. A run with twice the requests and twice the log volu
 | `--growth N` | Fail when bytes or lines per unit increase by more than N percent. Default 20. |
 | `--byte-tolerance N` | Ignore byte increases up to N bytes per unit. Line checks still apply. |
 | `--require TEXT` | Check that the rate of lines containing this literal text does not fall. Repeat for multiple signals. The baseline must contain each signal. |
+| `--max-duplicate-count N` | Allow up to N repeats per distinct event in the candidate. Zero allows one occurrence. |
+| `--duplicate-key FIELD` | Use only FIELD for grouping. Requires `--jsonl` and `--max-duplicate-count`. |
+| `--max-errors N` | Cap the total number of candidate errors, including CRITICAL and FATAL. |
+| `--max-warnings N` | Cap the total number of candidate warnings (WARN or WARNING). |
 | `--max-line-bytes N` | Cap the largest candidate line, including its line ending. |
 | `--allow-empty` | Permit intentional silence in the candidate. Required signals still apply. |
 | `--jsonl` | Read UTF-8 JSON objects and rank the top five increases in top-level value size. |
@@ -170,7 +236,7 @@ Exit codes are **0** for pass, **1** for regression, and **2** for invalid input
 
 ## Case study
 
-[Comparing two LiteLLM proxy releases](validation/litellm/README.md) · In a controlled run, rejected requests produced 42% more log bytes than successful requests despite emitting fewer lines. Replay the comparison and a duplicate-log control without a provider key.
+[Comparing two LiteLLM proxy releases](https://github.com/DaMingD/LogBudget/tree/main/validation/litellm) · In a controlled run, rejected requests produced 42% more log bytes than successful requests despite emitting fewer lines. Replay the comparison and a duplicate-log control without a provider key.
 
 ## Reproduce the validation
 
