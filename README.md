@@ -168,6 +168,10 @@ Here one unit is a request. A run with twice the requests and twice the log volu
 
 Exit codes are **0** for pass, **1** for regression, and **2** for invalid input, including two empty files. Choose thresholds for your workload. A small change can look large in percentage terms. LogBudget measures captured output and does not estimate a cloud bill.
 
+## Case study
+
+[Comparing two LiteLLM proxy releases](validation/litellm/README.md) · In a controlled run, rejected requests produced 42% more log bytes than successful requests despite emitting fewer lines. Replay the comparison and a duplicate-log control without a provider key.
+
 ## Reproduce the validation
 
 The optional replay suite requires uv, Node.js, curl and network access. It downloads and runs selected upstream code at pinned commits in a temporary directory. Review [the runner](https://github.com/DaMingD/LogBudget/blob/main/validation/verify.py) before running it.

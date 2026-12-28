@@ -1,0 +1,9 @@
+model_list:
+  - model_name: demo
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: mock-key
+      mock_response: hello
+litellm_settings:
+  json_logs: true
+  num_retries: 0
